@@ -1,0 +1,13 @@
+{
+  "type": "service_account",
+  "project_id": "rejestrsamochodow",
+  "private_key_id": "7e691e1173d38b04e93d5edb71d0b94bd15bb8a3",
+  "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDqtMD7WAhhNYKj\nGloeSDV3a56f8wZSlSnt+cjlNM4hdAKdFuwZSmScGm1yfMShGlBxy2zoC4tO2stW\nH1Yg0yT2/bamP7Q1vGx6owPUZAJtmIyNzwn2ygj5yaQhHbs5yglFngDupvFDeARG\nUq9WjZFeB2+15vGDNSlwGUJPG8VMkNOLjDUsPkeDvNEhJW01YPG7MYRcxv2Q76Nh\nYnXSKAWoJ/pYg28xRot4s9WVI7QL6mRzTdYHNM/kL2mtrybJAM37c9RlzZl/FKnc\nZuZi6gw5mY8YrfHZZcRjhQyslfAt05M9p88wgykTlPAo2hnNtODyStK6VA/bKTGI\nZM7ff4C/AgMBAAECggEAVkBeuv869R5JB89jVsWKgHxYKseQh0Cxy/aDUVf6eGi9\nnSUTVqf0GTnNBsm7KMkWzvrG5u93Hl9hYiDZ8e4mI25RdP7sJuM7qkXF3oNyMPxi\niqqPKtZMPh9P5aubZj1M8vyBszI+b2DnkUBJlzEnPrrU3rAkCOe8dqmRqKi39M5/\n/BKeKaBU90nLhfeyxdpdmxtyCDfSeHfPVezOp1PhR32MrMQV9+SBj3jeG8cPZe2S\nnK79O0yJHabAOcOtD9i2itZAwj2r/V6xiTHuX0GT/SLKurIVkKFaM9HhlWcUuBob\nuKRiRIgXqA0pIHvNWwGBScmpJcyYmg0W12hCpWxCIQKBgQD6ReCyo2xCuML8WBAg\ncwKfrQELJn+4OB4kJVg8O6nGryq4B2p7odE49PgRhqe66UuM13wG3pppTEf+6jSA\nNNvx5+WNOnhBeHpd3kta1mpySdWFdJUTABAF/uVVRv2qdgSh0CmwhfiCoi/1ierm\n4viN+M+1iN8QxN+5pk0o8aZGNQKBgQDwE68OwXhdEGDScxPucCtY7Xtgua5u4kEb\nxE7imEtjX+UbbkyU35QBOH5ab3R/sZkC8/EqwqBkMGq8GELAj+p1D3cx8pa2bPUK\npNNlnDsHLbosyZbZH2p2Wviw+/kww/A8hwt18hL13WGQphwpycvh7VT8oVhxAbue\nhtDrTOM5owKBgQC5R94vofjV9H613mQiAcMhfyzUmm3XbgQycks+XFU2OBwCHcth\nN8zyw7ibEPs/ztMVs7moREhASC7Ms4qml3t1PV6eDXlVzuGYeKeE2lP3xF2E7Wgn\nptY1+hzB40qMVc7cFIWon6X44CVtO+thfwrP4DG1jVzGx1lx0YIyG6QjOQKBgQDR\nfDuKoqNGgZ4axLOloVcRt9eqpRtiQicR9Y/oBX/y7KBb+Tj1xsm87vDCNPLw4aVk\ngDv2VfHiuqTIEFte77VkA+S8PrPn5tdDPGQCC/st3mbP4e+w8crSD7tlo9jjBnZA\nOo5zkpGc3FngADIe/KjdMVyxPJCRuzNdtsHiMCsuBQKBgBHm5awrNRnuji6+T8/j\nU+vntjY7FWAzV5VjV0xbowjr2lhAJ+xUr0ZJQwBERsMYwGiAUDdWkB7ocFWfWxnD\nFr6jlBH1QDJKzT2SRaBhmEYvlt/g+nyWsa9vgD4gSh5NApkRKodROiTKmW9yZ3g8\nWanHB1sXUZqaL70+uj/Tprek\n-----END PRIVATE KEY-----\n",
+  "client_email": "brothereye@rejestrsamochodow.iam.gserviceaccount.com",
+  "client_id": "115248945006474587696",
+  "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+  "token_uri": "https://oauth2.googleapis.com/token",
+  "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+  "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/brothereye%40rejestrsamochodow.iam.gserviceaccount.com",
+  "universe_domain": "googleapis.com"
+}

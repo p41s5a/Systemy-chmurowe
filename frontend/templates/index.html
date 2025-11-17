@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html data-bs-theme="dark" lang="pl">
+ <!--  SEKCJA: NAGŁÓWEK STRONY (HEAD) – importy CSS, tytuł, metadane  -->
+ <head>
+  <!-- Ustawienie typu dokumentu HTML5 -->
+  <meta charset="utf-8"/>
+  <!-- Konfiguracja widoku mobilnego – responsywność -->
+  <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+  <!-- Tytuł strony wyświetlany w zakładce przeglądarki -->
+  <title>
+   Sprawdź Dane Właściciela Pojazdu
+  </title>
+  <!-- Bootstrap CSS -->
+  <!-- Import stylów Bootstrap z ciemnym motywem -->
+  <link href="https://cdn.replit.com/agent/bootstrap-agent-dark-theme.min.css" rel="stylesheet"/>
+  <!-- Custom CSS -->
+  <!-- Import własnych stylów CSS (plik lokalny) -->
+  <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet"/>
+  <!-- Font Awesome -->
+  <!-- Import ikon z biblioteki Font Awesome -->
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" rel="stylesheet"/>
+  <style>
+   .license-plate-style {
+    background-color: #ffffff;
+    color: #000;
+    font-family: 'Arial Black', Arial, sans-serif;
+    font-size: 2.5rem;
+    letter-spacing: 0.15em;
+    text-align: center;
+    border: 4px solid #000;
+    border-radius: 6px;
+    width: fit-content;
+    padding: 14px 48px;
+    margin: 0 auto;
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.2);
+    position: relative;
+    white-space: nowrap;
+  }
+
+  .license-plate-style::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 40px;
+    height: 100%;
+    background-color: #003399;
+    border-right: 4px solid white;
+    display: block;
+  }
+
+  .license-plate-style::after {
+    content: 'PL';
+    position: absolute;
+    left: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: white;
+    font-size: 1rem;
+    font-weight: bold;
+  }
+  </style>
+ </head>
+ <body>
+  <!--  SEKCJA: GŁÓWNA ZAWARTOŚĆ STRONY (BODY) – formularz, wyniki, komunikaty  -->
+  <div class="container py-4">
+   <div class="row justify-content-center">
+    <!-- Sekcja wyświetlająca komunikaty o błędach (np. brak pliku) -->
+    <!-- Sekcja wyświetlająca wykryty numer rejestracyjny (jeśli znaleziono) -->
+    <div class="col-md-8">
+     <div class="text-center mb-4">
+      <h1 class="display-5 fw-bold">
+       Sprawdź Dane Właściciela Pojazdu
+      </h1>
+      <p class="text-muted">
+       Wczytaj zdjęcie tablicy rejestracyjnej
+      </p>
+     </div>
+     <div class="card shadow-sm mb-4">
+      <div class="card-body p-4">
+       <!-- Formularz przesyłania zdjęcia – POST na '/' z plikiem graficznym -->
+       <form action="/" class="text-center" enctype="multipart/form-data" method="post">
+        <div class="mb-3">
+         <label class="form-label" for="file">
+          <i class="fas fa-upload me-2">
+          </i>
+          Prześlij Zdjęcie:
+         </label>
+         <!-- Pole wyboru zdjęcia (obsługuje JPEG i PNG) -->
+         <input accept="image/png, image/jpeg" class="form-control" id="file" name="file" required="" type="file"/>
+         <div class="form-text">
+          Wybierz zdjęcie z widoczną tablicą rejestracyjną.
+         </div>
+        </div>
+        <!-- Przycisk do wysłania formularza (uruchamia rozpoznanie tablicy) -->
+        <button class="btn btn-primary px-4" type="submit">
+         <i class="fas fa-search me-2">
+         </i>
+         Wczytaj
+        </button>
+       </form>
+      </div>
+     </div>
+     {% with messages = get_flashed_messages() %}
+                {% if messages %}
+     <div class="alert alert-danger mb-4" role="alert">
+      {% for message in messages %}
+      <p class="mb-0">
+       {{ message }}
+      </p>
+      {% endfor %}
+     </div>
+     {% endif %}
+                {% endwith %}
+
+                {% if registration_number %}
+     <div class="card shadow-sm mb-4">
+      <div class="card-header bg-secondary">
+       <h5 class="card-title mb-0">
+        <i class="fas fa-car me-2">
+        </i>
+        Wykryty numer rejestracyjny
+       </h5>
+      </div>
+      <div class="card-body">
+       <div class="license-plate-style">
+        {{ registration_number }}
+       </div>
+      </div>
+     </div>
+     {% endif %}
+
+                {% if vehicle_data %}
+     <div class="card shadow-sm mb-4">
+      <div class="card-header bg-secondary">
+       <h5 class="card-title mb-0">
+        <i class="fas fa-user me-2">
+        </i>
+        Dane właściciela
+       </h5>
+      </div>
+      <div class="card-body">
+       <!-- Sekcja z danymi właściciela pojazdu (imię, nazwisko, ubezpieczenie) -->
+       <div class="row g-3">
+        <div class="col-md-6">
+         <p>
+          <span class="fw-bold">
+           Imię:
+          </span>
+          <br/>
+          {{ vehicle_data.Imie_wlasciciela }}
+         </p>
+         <p>
+          <span class="fw-bold">
+           Nazwisko:
+          </span>
+          <br/>
+          {{ vehicle_data.Nazwisko_wlasciciela }}
+         </p>
+        </div>
+        <div class="col-md-6">
+         <p>
+          <span class="fw-bold">
+           Ubezpieczony:
+          </span>
+          <br/>
+          {% if vehicle_data.Czy_Pojazd_Jest_Ubezpieczony == "Tak" %}
+          <span class="badge bg-success">
+           Tak
+          </span>
+          {% else %}
+          <span class="badge bg-danger">
+           Nie
+          </span>
+          {% endif %}
+         </p>
+         <p>
+          <span class="fw-bold">
+           Ubezpieczyciel:
+          </span>
+          <br/>
+          {{ vehicle_data.Nazwa_Ubezpieczyciela }}
+         </p>
+         {% if vehicle_data.Numer_Polis is not none %}
+         <p>
+          <span class="fw-bold">
+           Numer polisy:
+          </span>
+          <br/>
+          {{ vehicle_data.Numer_Polis }}
+         </p>
+         {% else %}
+         <p>
+          <span class="fw-bold">
+           Numer polisy:
+          </span>
+          <br/>
+          <span class="text-muted">
+           brak danych
+          </span>
+         </p>
+         {% endif %}
+        </div>
+       </div>
+      </div>
+     </div>
+     <div class="card shadow-sm">
+      <div class="card-header bg-secondary">
+       <h5 class="card-title mb-0">
+        <i class="fas fa-info-circle me-2">
+        </i>
+        Dane pojazdu
+       </h5>
+      </div>
+      <div class="card-body">
+       <!-- Sekcja z danymi pojazdu (marka, model, VIN, rok, paliwo, norma Euro) -->
+       <div class="row g-3">
+        <div class="col-md-6">
+         <p>
+          <span class="fw-bold">
+           Marka:
+          </span>
+          <br/>
+          {{ vehicle_data.Marka }}
+         </p>
+         <p>
+          <span class="fw-bold">
+           Model:
+          </span>
+          <br/>
+          {{ vehicle_data.Model }}
+         </p>
+         <p>
+          <span class="fw-bold">
+           Numer VIN:
+          </span>
+          <br/>
+          {{ vehicle_data.VIN }}
+         </p>
+        </div>
+        <div class="col-md-6">
+         <p>
+          <span class="fw-bold">
+           Rok produkcji:
+          </span>
+          <br/>
+          {{ vehicle_data.Rok_produkcji }}
+         </p>
+         <p>
+          <span class="fw-bold">
+           Rodzaj paliwa:
+          </span>
+          <br/>
+          {{ vehicle_data.Rodzaj_paliwa }}
+         </p>
+         <p>
+          <span class="fw-bold">
+           Norma Euro:
+          </span>
+          <br/>
+          {{ vehicle_data.Norma_euro }}
+         </p>
+        </div>
+       </div>
+      </div>
+     </div>
+     {% elif registration_number %}
+     <!-- Komunikat informujący, że nie znaleziono danych w bazie -->
+     <div class="alert alert-warning" role="alert">
+      <i class="fas fa-exclamation-triangle me-2">
+      </i>
+      Nie znaleziono danych pojazdu o numerze rejestracyjnym
+      <strong>
+       {{ registration_number }}
+      </strong>
+      .
+     </div>
+     {% endif %}
+    </div>
+   </div>
+  </div>
+ 
+  <!--  SEKCJA: SKRYPTY JS – interaktywność formularza (drag & drop)  -->
+  <script>
+   // Po załadowaniu strony aktywuj obsługę przeciągania pliku
+document.addEventListener("DOMContentLoaded", () => {
+  const dropZone = document.querySelector("#file");
+
+  // Podświetl pole, gdy plik jest przeciągany nad formularz
+  dropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropZone.classList.add("border", "border-primary");
+  });
+
+  // Usuń podświetlenie, gdy plik zostanie oddalony
+  dropZone.addEventListener("dragleave", (e) => {
+    dropZone.classList.remove("border", "border-primary");
+  });
+
+  // Obsłuż upuszczenie pliku na pole formularza
+  dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("border", "border-primary");
+    if (e.dataTransfer.files.length) {
+      dropZone.files = e.dataTransfer.files;
+    }
+  });
+});
+  </script>
+ </body>
+</html>

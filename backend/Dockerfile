@@ -1,17 +1,27 @@
-# Oficjalny obraz z Pythonem 3.11 – pełna wersja, bez ograniczeń jak slim
-FROM python:3.11
+# ---------------------------
+#  Dockerfile dla Flask + Render + NeonDB
+# ---------------------------
 
-# Katalog roboczy w kontenerze – tu trafia kod i wszystko się wykonuje
+FROM python:3.11-slim
+
+# Ustawiamy katalog roboczy
 WORKDIR /app
 
-# Cała zawartość katalogu projektu kopiowana do środka kontenera
+# Kopiujemy requirements
+COPY requirements.txt .
+
+# Instalujemy zależności (ważne: gunicorn!)
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Kopiujemy resztę kodu
 COPY . .
 
-# Instalacja zależności z pliku requirements.txt
-RUN pip install -r requirements.txt
+# Render przekazuje port w zmiennej środowiskowej $PORT
+ENV PORT=10000
 
-# Port 8080 – tylko przydatny lokalnie, Cloud Run i tak go nadpisze
-EXPOSE 8080
+# Wystaw PORT dla informacji
+EXPOSE 10000
 
-# Start aplikacji – uruchomienie serwera Flask
-CMD ["python", "main.py"]
+# === KLUCZOWA ZMIANA ===
+# Uruchamiamy aplikację produkcyjnie, a NIE python main.py
+CMD ["gunicorn", "-w", "4", "-b", "0.0.0.0:${PORT}", "main:app"]

@@ -16,7 +16,7 @@ SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 SUPABASE_TABLE = "Pojazdy"
 
 # 🔥 MODEL KTÓRY DZIAŁA
-HUGGINGFACE_OCR_URL = "https://api-inference.huggingface.co/models/microsoft/trocr-small-printed"
+HUGGINGFACE_OCR_URL = "https://router.huggingface.co/hf-inference/microsoft/trocr-small-printed"
 HUGGINGFACE_TOKEN = os.environ.get("HUGGINGFACE_TOKEN")
 
 

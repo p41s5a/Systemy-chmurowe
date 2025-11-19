@@ -13,25 +13,26 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
 DATABASE_URL = os.environ.get("DATABASE_URL")
 OCR_API_KEY = os.environ.get("OCR_API_KEY")
 
+print("=== DEBUG DATABASE_URL ===")
+print(DATABASE_URL)
+print("==========================")
+
 # ==========================
 # Regex do tablic
 # ==========================
 def extract_polish_plate(full_text: str) -> str | None:
     if not full_text:
         return None
+
     full_text = full_text.upper()
 
-    classic_pattern = (
-        r"\b("
-        r"[A-Z]{2,3}\s?\d[A-Z0-9]{4,5}"
-        r"|[A-Z]{2,3}\s?[1-9][A-Z][0-9]{3}"
-        r"|[A-Z]{2,3}\s?[1-9][A-Z]{2}[0-9]{2}"
-        r")\b"
-    )
-    match = re.search(classic_pattern, full_text)
+    pattern = r"\b([A-Z]{2,3}\s?[A-Z0-9]{4,5})\b"
+    match = re.search(pattern, full_text)
     if match:
-        return match.group(0).replace(" ", "")
+        return match.group(1).replace(" ", "")
+
     return None
+
 
 # ==========================
 # OCR.SPACE
@@ -56,22 +57,28 @@ def run_ocr(image_bytes: bytes) -> str | None:
         result = resp.json()
         raw = result["ParsedResults"][0]["ParsedText"]
         plate = extract_polish_plate(raw)
+        print("OCR extracted:", plate)
         return plate
 
     except Exception as e:
         print("OCR error:", e)
         return None
 
+
 # ==========================
 # ZAPYTANIE DO NEONDB
 # ==========================
 def lookup_vehicle(plate: str):
     if not DATABASE_URL:
-        print("Brak DATABASE_URL")
+        print("Brak DATABASE_URL !!!")
         return None
 
     try:
-        with psycopg.connect(DATABASE_URL) as conn:
+        with psycopg.connect(
+            DATABASE_URL,
+            autocommit=True,  # Neon wymaga
+            sslmode="require"  # Neon wymaga SSL
+        ) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -80,17 +87,19 @@ def lookup_vehicle(plate: str):
                     """,
                     (plate,),
                 )
+
                 row = cur.fetchone()
                 if not row:
+                    print("Brak rekordu w DB dla:", plate)
                     return None
 
-                # zamieniamy wynik w słownik
                 columns = [desc[0] for desc in cur.description]
                 return dict(zip(columns, row))
 
     except Exception as e:
         print("DB error:", e)
         return None
+
 
 # ==========================
 # STRONA GŁÓWNA
@@ -124,12 +133,14 @@ def index():
         vehicle_data=vehicle_data
     )
 
+
 # ==========================
 # API
 # ==========================
 @app.route("/api/health")
 def health():
     return jsonify({"status": "ok"})
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))

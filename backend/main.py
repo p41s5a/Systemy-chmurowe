@@ -17,15 +17,14 @@ SUPABASE_TABLE = "Pojazdy"
 
 # -------------------------------------------------
 # Regex do wyciągania polskich tablic
-# (przepisany z Twojego działającego kodu z Vision API)
+# (Twój stary, tylko bez anotacji typu, żeby wszędzie działał)
 # -------------------------------------------------
-def extract_polish_plate(full_text: str) -> str | None:
+def extract_polish_plate(full_text):
     if not full_text:
         return None
 
     full_text = full_text.upper()
 
-    # klasyczne, krótkie tablice i moto – dokładnie jak u Ciebie
     classic_pattern = (
         r"\b("
         r"[A-Z]{2,3}\s?\d[A-Z0-9]{4,5}"
@@ -80,7 +79,7 @@ def extract_polish_plate(full_text: str) -> str | None:
 # -------------------------------------------------
 # OCR – OCR.SPACE
 # -------------------------------------------------
-def run_ocr(image_bytes: bytes) -> str | None:
+def run_ocr(image_bytes):
     if not OCR_API_KEY:
         print("❌ Brak OCR_API_KEY w zmiennych środowiskowych")
         return None
@@ -91,7 +90,7 @@ def run_ocr(image_bytes: bytes) -> str | None:
             files={"file": ("tablica.jpg", image_bytes)},
             data={
                 "apikey": OCR_API_KEY,
-                "language": "pol",     # polskie tablice, ale tekst łaciński
+                "language": "eng",   # same litery/cyfry, język bez znaczenia
                 "scale": True,
                 "OCREngine": 2,
             },
@@ -123,15 +122,21 @@ def run_ocr(image_bytes: bytes) -> str | None:
 # -------------------------------------------------
 # Zapytanie do Supabase
 # -------------------------------------------------
-def lookup_vehicle(plate: str):
+def lookup_vehicle(plate):
     if not SUPABASE_URL or not SUPABASE_KEY:
         print("❌ Brak SUPABASE_URL lub SUPABASE_KEY")
         return None
 
-    url = f"{SUPABASE_URL}/rest/v1/{SUPABASE_TABLE}"
+    # Upewnij się, że w SUPABASE_URL NIE ma już /rest/v1
+    # powinno być dokładnie: https://...supabase.co
+    base = SUPABASE_URL.rstrip("/")
+    url = f"{base}/rest/v1/{SUPABASE_TABLE}"
+
+    # czyścimy spacje i robimy wielkie litery (tak jak w CSV)
+    plate_query = plate.replace(" ", "").upper()
 
     params = {
-        "Numer_rejestracyjny": f"eq.{plate}",
+        "Numer_rejestracyjny": f"eq.{plate_query}",
         "select": "*",
     }
 
@@ -188,7 +193,6 @@ def index():
             flash("Plik jest pusty.", "error")
             return render_template("index.html")
 
-        # OCR -> numer rejestracyjny
         plate = run_ocr(image_bytes)
 
         if not plate:
@@ -197,7 +201,6 @@ def index():
 
         registration_number = plate
 
-        # Supabase -> dane pojazdu
         data = lookup_vehicle(plate)
         vehicle_data = data
 

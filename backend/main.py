@@ -1,7 +1,7 @@
 from flask import Flask, request, jsonify, render_template, flash
-import requests
 import os
 import re
+import requests
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
@@ -9,56 +9,30 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
 # -------------------------------------------------
 # KONFIGURACJA API
 # -------------------------------------------------
-OCR_API_KEY = os.environ.get("OCR_API_KEY")      # K82864339488957 na Render
-SUPABASE_URL = os.environ.get("SUPABASE_URL")    # np. https://xxxxx.supabase.co
+OCR_API_KEY = os.environ.get("OCR_API_KEY")      # klucz OCR.space
+SUPABASE_URL = os.environ.get("SUPABASE_URL")    # np. https://ywc...supabase.co
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")    # anon public key
 SUPABASE_TABLE = "Pojazdy"
 
 
 # -------------------------------------------------
-# OCR – OCR.SPACE + REGEX na POLSKIE TABLICE
+# Regex do wyciągania polskich tablic
+# (przepisany z Twojego działającego kodu z Vision API)
 # -------------------------------------------------
-def run_ocr(image_bytes):
-    """Wyślij obraz do OCR.space, wyciągnij z tekstu numer tablicy wg wzorców PL."""
-    if not OCR_API_KEY:
-        print("Brak OCR_API_KEY w zmiennych Render!")
+def extract_polish_plate(full_text: str) -> str | None:
+    if not full_text:
         return None
 
-    try:
-        resp = requests.post(
-            "https://api.ocr.space/parse/image",
-            files={"file": ("tablica.jpg", image_bytes)},
-            data={
-                "apikey": OCR_API_KEY,
-                "language": "pol",   # i tak są litery łacińskie
-                "scale": True,
-                "OCREngine": 2
-            },
-            timeout=40,
-        )
-    except Exception as e:
-        print("Błąd połączenia z OCR.space:", e)
-        return None
+    full_text = full_text.upper()
 
-    try:
-        result = resp.json()
-    except Exception as e:
-        print("Zły JSON z OCR.space:", e)
-        return None
-
-    try:
-        raw_text = result["ParsedResults"][0]["ParsedText"]
-    except Exception as e:
-        print("Brak ParsedText w odpowiedzi OCR:", e, result)
-        return None
-
-    # Normalizacja tekstu – tylko A-Z/0-9/spacja, wielkie litery
-    text = re.sub(r"[^A-Z0-9\s]", " ", raw_text.upper())
-    print("OCR RAW:", repr(raw_text))
-    print("OCR NORMALIZED:", repr(text))
-
-    # ====== WZORCE TABLIC (jak w Twoim starym kodzie) ======
-    classic_pattern = r"\b([A-Z]{2,3}\s?\d[A-Z0-9]{4,5}|[A-Z]{2,3}\s?[1-9][A-Z][0-9]{3}|[A-Z]{2,3}\s?[1-9][A-Z]{2}[0-9]{2})\b"
+    # klasyczne, krótkie tablice i moto – dokładnie jak u Ciebie
+    classic_pattern = (
+        r"\b("
+        r"[A-Z]{2,3}\s?\d[A-Z0-9]{4,5}"
+        r"|[A-Z]{2,3}\s?[1-9][A-Z][0-9]{3}"
+        r"|[A-Z]{2,3}\s?[1-9][A-Z]{2}[0-9]{2}"
+        r")\b"
+    )
 
     short_patterns = [
         r"[A-Z]\s?\d{3}",             # X 123
@@ -71,8 +45,14 @@ def run_ocr(image_bytes):
     ]
 
     motorcycle_pattern = (
-        r"\b([A-Z]{2}\s?\d{4}|[A-Z]{2}\s?\d{3}[A-Z]|[A-Z]{2}\s?\d{2}[A-Z]\d{1}|"
-        r"[A-Z]{2}\s?[1-9][A-Z]{2}\d{2}|[A-Z]{2}\s?[A-Z]\d{3}|[A-Z]{2}\s?[A-Z]{2}[A-Z0-9]{2})\b"
+        r"\b("
+        r"[A-Z]{2}\s?\d{4}"
+        r"|[A-Z]{2}\s?\d{3}[A-Z]"
+        r"|[A-Z]{2}\s?\d{2}[A-Z]\d{1}"
+        r"|[A-Z]{2}\s?[1-9][A-Z]{2}\d{2}"
+        r"|[A-Z]{2}\s?[A-Z]\d{3}"
+        r"|[A-Z]{2}\s?[A-Z]{2}[A-Z0-9]{2}"
+        r")\b"
     )
 
     individual_pattern = r"\b([A-Z]\s?\d{3,5}[A-Z]{1,2})\b"
@@ -80,33 +60,80 @@ def run_ocr(image_bytes):
     short_pattern = r"\b(" + "|".join(short_patterns) + r")\b"
 
     combined_pattern = (
-        r"(" + classic_pattern + "|" + short_pattern + "|" +
-        motorcycle_pattern + "|" + individual_pattern + r")"
+        "("
+        + classic_pattern
+        + "|"
+        + short_pattern
+        + "|"
+        + motorcycle_pattern
+        + "|"
+        + individual_pattern
+        + ")"
     )
 
-    match = re.search(combined_pattern, text)
+    match = re.search(combined_pattern, full_text)
     if match:
-        plate = match.group(0).replace(" ", "")
-        print("PLATE (regex):", plate)
-        return plate
+        return match.group(0).replace(" ", "")
+    return None
 
-    # Fallback – wszystko bez spacji/enterów (gdy regex nie złapie)
-    clean = text.replace(" ", "").replace("\n", "").strip()
-    clean = re.sub(r"[^A-Z0-9]", "", clean)
-    print("PLATE (fallback):", clean)
-    return clean or None
+
+# -------------------------------------------------
+# OCR – OCR.SPACE
+# -------------------------------------------------
+def run_ocr(image_bytes: bytes) -> str | None:
+    if not OCR_API_KEY:
+        print("❌ Brak OCR_API_KEY w zmiennych środowiskowych")
+        return None
+
+    try:
+        resp = requests.post(
+            "https://api.ocr.space/parse/image",
+            files={"file": ("tablica.jpg", image_bytes)},
+            data={
+                "apikey": OCR_API_KEY,
+                "language": "pol",     # polskie tablice, ale tekst łaciński
+                "scale": True,
+                "OCREngine": 2,
+            },
+            timeout=40,
+        )
+    except Exception as e:
+        print("❌ Błąd połączenia z OCR.space:", e)
+        return None
+
+    try:
+        result = resp.json()
+    except Exception as e:
+        print("❌ Zły JSON z OCR.space:", e)
+        return None
+
+    try:
+        raw_text = result["ParsedResults"][0]["ParsedText"]
+    except Exception as e:
+        print("❌ ParsedText nie znaleziony w OCR.space:", e, "FULL:", result)
+        return None
+
+    print("📝 OCR RAW TEXT:", repr(raw_text))
+
+    plate = extract_polish_plate(raw_text)
+    print("🔎 OCR EXTRACTED PLATE:", plate)
+    return plate
 
 
 # -------------------------------------------------
 # Zapytanie do Supabase
 # -------------------------------------------------
 def lookup_vehicle(plate: str):
-    """Pobierz dane pojazdu o podanym numerze z Supabase."""
     if not SUPABASE_URL or not SUPABASE_KEY:
-        print("Brak konfiguracji Supabase (SUPABASE_URL / SUPABASE_KEY)")
+        print("❌ Brak SUPABASE_URL lub SUPABASE_KEY")
         return None
 
     url = f"{SUPABASE_URL}/rest/v1/{SUPABASE_TABLE}"
+
+    params = {
+        "Numer_rejestracyjny": f"eq.{plate}",
+        "select": "*",
+    }
 
     headers = {
         "apikey": SUPABASE_KEY,
@@ -114,38 +141,31 @@ def lookup_vehicle(plate: str):
         "Accept": "application/json",
     }
 
-    # KLUCZOWE: select='*' – inaczej mogą wracać puste wyniki
-    params = {
-        "Numer_rejestracyjny": f"eq.{plate}",
-        "select": "*",
-        "limit": 1,
-    }
-
-    print("SUPABASE REQUEST:", url, params)
+    print("🌐 Supabase request URL:", url)
+    print("🌐 Supabase params:", params)
 
     try:
         resp = requests.get(url, headers=headers, params=params, timeout=20)
-        print("SUPABASE STATUS:", resp.status_code)
-        print("SUPABASE RAW:", resp.text[:500])
     except Exception as e:
-        print("Błąd połączenia z Supabase:", e)
+        print("❌ Błąd połączenia z Supabase:", e)
         return None
 
+    print("🌐 Supabase status:", resp.status_code)
+    print("🌐 Supabase body:", resp.text[:500])
+
     if resp.status_code not in (200, 206):
-        print("Supabase HTTP error:", resp.status_code, resp.text)
         return None
 
     try:
         rows = resp.json()
     except Exception as e:
-        print("Niepoprawny JSON z Supabase:", e, resp.text)
+        print("❌ Niepoprawny JSON z Supabase:", e)
         return None
 
+    print("📦 Supabase rows:", rows)
     if not rows:
-        print("Supabase: brak wierszy dla", plate)
         return None
 
-    print("Supabase row:", rows[0])
     return rows[0]
 
 
@@ -168,6 +188,7 @@ def index():
             flash("Plik jest pusty.", "error")
             return render_template("index.html")
 
+        # OCR -> numer rejestracyjny
         plate = run_ocr(image_bytes)
 
         if not plate:
@@ -175,6 +196,8 @@ def index():
             return render_template("index.html")
 
         registration_number = plate
+
+        # Supabase -> dane pojazdu
         data = lookup_vehicle(plate)
         vehicle_data = data
 
@@ -184,7 +207,7 @@ def index():
     return render_template(
         "index.html",
         registration_number=registration_number,
-        vehicle_data=vehicle_data
+        vehicle_data=vehicle_data,
     )
 
 
@@ -218,7 +241,7 @@ def health():
 
 
 # -------------------------------------------------
-# RUN (lokalnie / na Renderze)
+# RUN (lokalnie)
 # -------------------------------------------------
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))

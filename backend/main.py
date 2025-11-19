@@ -1,107 +1,104 @@
-# Zaimportować niezbędne biblioteki
 from flask import Flask, request, jsonify
+import requests
 import base64
 import os
-import re
-import requests
-from google.cloud import bigquery
 
-# Zainicjalizować aplikację Flask
 app = Flask(__name__)
 
-# Ustawić zmienną środowiskową z poświadczeniami do Google Cloud
-os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "rejestrsamochodow-7e691e1173d3.json"
+# === CONFIG ===
+SUPABASE_URL = os.environ.get("SUPABASE_URL")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
+SUPABASE_TABLE = "Pojazdy"
 
-# Utworzyć trasę API obsługującą POST na adresie /analyze
-@app.route("/analyze", methods=["POST"])
-def analyze():
-    # Sprawdzić, czy przesłano plik z obrazem
-    file = request.files.get("file")
-    if not file:
-        return jsonify({"error": "Brak pliku z obrazem"}), 400
+HUGGINGFACE_OCR_URL = "https://api-inference.huggingface.co/models/microsoft/trocr-base-printed"
+HUGGINGFACE_TOKEN = os.environ.get("HUGGINGFACE_TOKEN")
 
-    # Zakodować przesłany plik jako base64
-    content = base64.b64encode(file.read()).decode("utf-8")
+# -----------------------------------------------
+# OCR – wysyłamy obraz do HuggingFace
+# -----------------------------------------------
+def run_ocr(image_bytes):
+    headers = {"Authorization": f"Bearer {HUGGINGFACE_TOKEN}"}
+    response = requests.post(
+        HUGGINGFACE_OCR_URL,
+        headers=headers,
+        data=image_bytes
+    )
+    try:
+        text = response.json()[0]["generated_text"]
+        return text.strip().replace(" ", "")
+    except Exception:
+        return None
 
-    # Pobrać klucz API do Google Vision z zmiennych środowiskowych
-    api_key = os.environ.get("GOOGLE_VISION_API_KEY")
-    if not api_key:
-        return jsonify({"error": "Brak GOOGLE_VISION_API_KEY w środowisku"}), 500
-
-    # Przygotować adres i payload do zapytania do Vision API
-    vision_url = f"https://vision.googleapis.com/v1/images:annotate?key={api_key}"
-    payload = {
-        "requests": [{
-            "image": {"content": content},
-            "features": [{"type": "TEXT_DETECTION"}]
-        }]
+# -----------------------------------------------
+# Zapytanie do Supabase
+# -----------------------------------------------
+def lookup_vehicle(plate):
+    url = f"{SUPABASE_URL}/rest/v1/{SUPABASE_TABLE}?Numer_rejestracyjny=eq.{plate}"
+    headers = {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}"
     }
-
-    # Wysłać żądanie do Vision API i obsłużyć ewentualne błędy
+    response = requests.get(url, headers=headers)
     try:
-        response = requests.post(vision_url, json=payload)
-        response.raise_for_status()
-        result = response.json()
-    except requests.RequestException as e:
-        return jsonify({"error": f"Błąd Vision API: {e}"}), 500
+        data = response.json()
+        if len(data) == 0:
+            return None
+        return data[0]
+    except:
+        return None
 
-    # Wydobyć wykryty tekst z odpowiedzi
-    try:
-        full_text = result["responses"][0]["textAnnotations"][0]["description"]
-    except (KeyError, IndexError):
-        return jsonify({"error": "Nie wykryto żadnego tekstu"}), 400
+# -----------------------------------------------
+# Endpoint 1 – OCR
+# -----------------------------------------------
+@app.route("/ocr", methods=["POST"])
+def ocr():
+    if "file" not in request.files:
+        return jsonify({"error": "no file"}), 400
 
-    # Dopasować numer rejestracyjny za pomocą wyrażenia regularnego
-    pattern = r"\b([A-Z]{2,3}\s?\d[A-Z0-9]{4,5})\b"
-    match = re.search(pattern, full_text)
-    if not match:
-        return jsonify({"error": "Nie znaleziono numeru rejestracyjnego"}), 404
+    img = request.files["file"].read()
+    plate = run_ocr(img)
 
-    # Wyczyścić i sformatować numer rejestracyjny
-    registration_number = match.group(0).replace(" ", "").upper()
+    if not plate:
+        return jsonify({"error": "ocr_failed"}), 500
 
-    # Wykonać zapytanie do BigQuery z użyciem wykrytego numeru
-    try:
-        client = bigquery.Client()
-        query = f"""
-    SELECT
-      Imie_wlasciciela,
-      Nazwisko_wlasciciela,
-      Marka,
-      Model,
-      Rok_produkcji,
-      Norma_euro,
-      Rodzaj_paliwa,
-      VIN,
-      Czy_Pojazd_Jest_Ubezpieczony,
-      Nazwa_Ubezpieczyciela,
-      CAST(Numer_Polisy AS STRING) AS Numer_Polis,
-      Numer_rejestracyjny
-    FROM `rejestrsamochodow.Pojazdy.Pojazdy`
-    WHERE REPLACE(UPPER(Numer_rejestracyjny), ' ', '') = '{registration_number}'
-    LIMIT 1
-"""
-        result = list(client.query(query).result())
-    except Exception as e:
-        return jsonify({"error": f"Błąd BigQuery: {e}"}), 500
+    return jsonify({"plate": plate})
 
-    # Sprawdzić, czy znaleziono dane pojazdu
-    if not result:
-        return jsonify({"registration_number": registration_number, "vehicle_data": None})
+# -----------------------------------------------
+# Endpoint 2 – Lookup pojazdu
+# -----------------------------------------------
+@app.route("/lookup/<plate>", methods=["GET"])
+def lookup(plate):
+    data = lookup_vehicle(plate)
+    if not data:
+        return jsonify({"error": "not_found"}), 404
+    return jsonify(data)
 
-    # Przekonwertować wynik z BigQuery na słownik
-    row = result[0]
-    vehicle_data = dict(row)
+# -----------------------------------------------
+# Endpoint 3 – OCR + Lookup
+# -----------------------------------------------
+@app.route("/process", methods=["POST"])
+def process():
+    if "file" not in request.files:
+        return jsonify({"error": "no file"}), 400
 
-    # Zwrócić numer rejestracyjny i dane pojazdu jako JSON
+    img = request.files["file"].read()
+    plate = run_ocr(img)
+
+    if not plate:
+        return jsonify({"error": "ocr_failed"}), 500
+
+    data = lookup_vehicle(plate)
+
     return jsonify({
-        "registration_number": registration_number,
-        "vehicle_data": vehicle_data
+        "plate": plate,
+        "vehicle": data or "not_found"
     })
 
-# Uruchomić serwer Flask lokalnie (gdy plik wykonywany bezpośrednio)
+
+@app.route("/", methods=["GET"])
+def root():
+    return jsonify({"status": "ok", "message": "API działa"})
+
+
 if __name__ == "__main__":
-    import os
-    # Pobrać numer portu z ENV lub domyślnie 8080, nasłuchiwać na wszystkich interfejsach
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host="0.0.0.0", port=5000)

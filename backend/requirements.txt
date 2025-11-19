@@ -1,5 +1,6 @@
 flask
 requests
-paddleocr==2.6.1.3
-paddlepaddle==2.5.2
+easyocr
+torch
+
 

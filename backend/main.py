@@ -24,15 +24,14 @@ HUGGINGFACE_TOKEN = os.environ.get("HUGGINGFACE_TOKEN")
 # Funkcja: OCR z HuggingFace
 # -------------------------------------------------
 def run_ocr(image_bytes: bytes) -> str | None:
-    """Wysyła obraz do modelu OCR na HuggingFace i zwraca numer rejestracyjny."""
-
+    """Wysyła obraz do modelu OCR na HuggingFace i zwraca odczytany tekst (numer rejestracyjny)."""
     if not HUGGINGFACE_TOKEN:
-        print("❌ Brak HUGGINGFACE_TOKEN")
+        print("Brak HUGGINGFACE_TOKEN w zmiennych środowiskowych")
         return None
 
     headers = {
         "Authorization": f"Bearer {HUGGINGFACE_TOKEN}",
-        "Content-Type": "application/octet-stream"
+        "Content-Type": "image/png",  # ok dla jpg/png, HF i tak łapie bajty
     }
 
     try:
@@ -42,28 +41,38 @@ def run_ocr(image_bytes: bytes) -> str | None:
             data=image_bytes,
             timeout=60,
         )
+        print("HF status:", resp.status_code)
     except Exception as e:
-        print("❌ Błąd połączenia z HuggingFace:", e)
+        print("Błąd połączenia z HuggingFace:", e)
         return None
 
-    # 🔥 DEBUG — zobaczymy dokładnie co zwraca model
-    print("HF RAW RESPONSE:", resp.text)
+    if resp.status_code != 200:
+        # Tymczasowo logujemy, żeby zobaczyć co HF odsyła
+        print("HF error body:", resp.text[:500])
+        return None
 
-    # próba JSON
     try:
         data = resp.json()
+        print("HF JSON:", data)  # też tylko na czas debugowania
     except Exception as e:
-        print("❌ JSON parse error:", e)
+        print("Niepoprawny JSON z HF:", e, "BODY:", resp.text[:200])
         return None
 
-    # Format expected: [{"generated_text": "ABC123"}]
-    if isinstance(data, list) and len(data) > 0:
-        text = data[0].get("generated_text", "")
-        text = text.replace(" ", "").strip()
-        return text if text else None
+    # Format odpowiedzi dla TroCR: [{"generated_text": "..."}]
+    text = None
+    if isinstance(data, list) and data:
+        item = data[0]
+        if isinstance(item, dict):
+            text = item.get("generated_text")
+    elif isinstance(data, dict):
+        text = data.get("generated_text")
 
-    print("❌ HF ERROR:", data)
-    return None
+    if not text:
+        return None
+
+    text = text.strip().replace(" ", "")
+    return text or None
+
 
 
 # -------------------------------------------------

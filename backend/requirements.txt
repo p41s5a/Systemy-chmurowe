@@ -1,5 +1,3 @@
-flask
+Flask
 requests
-Pillow==10.4.0
 psycopg[binary]
-

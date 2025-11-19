@@ -2,24 +2,36 @@ from flask import Flask, request, jsonify, render_template, flash
 import os
 import re
 import requests
+import logging
+
+# -------------------------------------------------
+# LOGGING
+# -------------------------------------------------
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
 
 # -------------------------------------------------
-# KONFIGURACJA API
+# KONFIGURACJA API (z ENV)
 # -------------------------------------------------
 OCR_API_KEY = os.environ.get("OCR_API_KEY")      # klucz OCR.space
 SUPABASE_URL = os.environ.get("SUPABASE_URL")    # np. https://ywc...supabase.co
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")    # anon public key
 SUPABASE_TABLE = "Pojazdy"
 
+log.info("=== START APLIKACJI ===")
+log.info("OCR_API_KEY set: %s", bool(OCR_API_KEY))
+log.info("SUPABASE_URL: %s", SUPABASE_URL)
+log.info("SUPABASE_KEY set: %s", bool(SUPABASE_KEY))
+
 
 # -------------------------------------------------
 # Regex do wyciągania polskich tablic
-# (Twój stary, tylko bez anotacji typu, żeby wszędzie działał)
+# (Twoja logika z Vision API)
 # -------------------------------------------------
-def extract_polish_plate(full_text):
+def extract_polish_plate(full_text: str) -> str | None:
     if not full_text:
         return None
 
@@ -34,13 +46,13 @@ def extract_polish_plate(full_text):
     )
 
     short_patterns = [
-        r"[A-Z]\s?\d{3}",             # X 123
-        r"[A-Z]\s?\d{2}[A-Z]",        # X 12A
-        r"[A-Z]\s?[1-9][A-Z][1-9]",   # X 1A2
-        r"[A-Z]\s?[A-Z]\d{2}",        # X A12
-        r"[A-Z]\s?[1-9][A-Z]{2}",     # X 1AC
-        r"[A-Z]\s?[A-Z]{2}[1-9]",     # X AC1
-        r"[A-Z]\s?[A-Z][1-9][A-Z]",   # X A1C
+        r"[A-Z]\s?\d{3}",
+        r"[A-Z]\s?\d{2}[A-Z]",
+        r"[A-Z]\s?[1-9][A-Z][1-9]",
+        r"[A-Z]\s?[A-Z]\d{2}",
+        r"[A-Z]\s?[1-9][A-Z]{2}",
+        r"[A-Z]\s?[A-Z]{2}[1-9]",
+        r"[A-Z]\s?[A-Z][1-9][A-Z]",
     ]
 
     motorcycle_pattern = (
@@ -55,7 +67,6 @@ def extract_polish_plate(full_text):
     )
 
     individual_pattern = r"\b([A-Z]\s?\d{3,5}[A-Z]{1,2})\b"
-
     short_pattern = r"\b(" + "|".join(short_patterns) + r")\b"
 
     combined_pattern = (
@@ -72,16 +83,19 @@ def extract_polish_plate(full_text):
 
     match = re.search(combined_pattern, full_text)
     if match:
-        return match.group(0).replace(" ", "")
+        plate = match.group(0).replace(" ", "")
+        log.info("Regex znalazł tablicę: %s", plate)
+        return plate
+    log.info("Regex NIE znalazł tablicy w tekście OCR")
     return None
 
 
 # -------------------------------------------------
 # OCR – OCR.SPACE
 # -------------------------------------------------
-def run_ocr(image_bytes):
+def run_ocr(image_bytes: bytes) -> str | None:
     if not OCR_API_KEY:
-        print("❌ Brak OCR_API_KEY w zmiennych środowiskowych")
+        log.error("Brak OCR_API_KEY w ENV")
         return None
 
     try:
@@ -90,54 +104,72 @@ def run_ocr(image_bytes):
             files={"file": ("tablica.jpg", image_bytes)},
             data={
                 "apikey": OCR_API_KEY,
-                "language": "eng",   # same litery/cyfry, język bez znaczenia
+                "language": "pol",
                 "scale": True,
                 "OCREngine": 2,
             },
             timeout=40,
         )
     except Exception as e:
-        print("❌ Błąd połączenia z OCR.space:", e)
+        log.exception("Błąd połączenia z OCR.space: %s", e)
         return None
 
     try:
         result = resp.json()
     except Exception as e:
-        print("❌ Zły JSON z OCR.space:", e)
+        log.exception("Zły JSON z OCR.space: %s", e)
         return None
 
     try:
         raw_text = result["ParsedResults"][0]["ParsedText"]
     except Exception as e:
-        print("❌ ParsedText nie znaleziony w OCR.space:", e, "FULL:", result)
+        log.exception("ParsedText nie znaleziony w OCR.space: %s", e)
+        log.info("Pełna odpowiedź OCR: %s", result)
         return None
 
-    print("📝 OCR RAW TEXT:", repr(raw_text))
+    log.info("OCR RAW TEXT: %r", raw_text)
 
     plate = extract_polish_plate(raw_text)
-    print("🔎 OCR EXTRACTED PLATE:", plate)
+    log.info("OCR EXTRACTED PLATE: %s", plate)
     return plate
+
+
+# -------------------------------------------------
+# Pomocniczo: zbuduj prawidłowy URL do REST
+# -------------------------------------------------
+def get_supabase_rest_url() -> str | None:
+    if not SUPABASE_URL:
+        return None
+    base = SUPABASE_URL.rstrip("/")
+    # jeśli ktoś podał już /rest/v1 – nie dodajemy drugi raz
+    if base.endswith("/rest/v1"):
+        return base
+    return base + "/rest/v1"
 
 
 # -------------------------------------------------
 # Zapytanie do Supabase
 # -------------------------------------------------
-def lookup_vehicle(plate):
+def lookup_vehicle(plate: str):
     if not SUPABASE_URL or not SUPABASE_KEY:
-        print("❌ Brak SUPABASE_URL lub SUPABASE_KEY")
+        log.error("Brak SUPABASE_URL lub SUPABASE_KEY")
         return None
 
-    # Upewnij się, że w SUPABASE_URL NIE ma już /rest/v1
-    # powinno być dokładnie: https://...supabase.co
-    base = SUPABASE_URL.rstrip("/")
-    url = f"{base}/rest/v1/{SUPABASE_TABLE}"
+    rest_base = get_supabase_rest_url()
+    if not rest_base:
+        log.error("Nie udało się zbudować REST URL dla Supabase")
+        return None
 
-    # czyścimy spacje i robimy wielkie litery (tak jak w CSV)
-    plate_query = plate.replace(" ", "").upper()
+    # normalizacja tablicy, na wszelki wypadek
+    normalized_plate = plate.strip().upper()
+    log.info("Szukam w Supabase numeru: %s", normalized_plate)
+
+    url = f"{rest_base}/{SUPABASE_TABLE}"
 
     params = {
-        "Numer_rejestracyjny": f"eq.{plate_query}",
+        "Numer_rejestracyjny": f"eq.{normalized_plate}",
         "select": "*",
+        "limit": 1,
     }
 
     headers = {
@@ -146,17 +178,17 @@ def lookup_vehicle(plate):
         "Accept": "application/json",
     }
 
-    print("🌐 Supabase request URL:", url)
-    print("🌐 Supabase params:", params)
+    log.info("Supabase URL: %s", url)
+    log.info("Supabase params: %s", params)
 
     try:
         resp = requests.get(url, headers=headers, params=params, timeout=20)
     except Exception as e:
-        print("❌ Błąd połączenia z Supabase:", e)
+        log.exception("Błąd połączenia z Supabase: %s", e)
         return None
 
-    print("🌐 Supabase status:", resp.status_code)
-    print("🌐 Supabase body:", resp.text[:500])
+    log.info("Supabase status: %s", resp.status_code)
+    log.info("Supabase body (pierwsze 500 znaków): %s", resp.text[:500])
 
     if resp.status_code not in (200, 206):
         return None
@@ -164,10 +196,10 @@ def lookup_vehicle(plate):
     try:
         rows = resp.json()
     except Exception as e:
-        print("❌ Niepoprawny JSON z Supabase:", e)
+        log.exception("Niepoprawny JSON z Supabase: %s", e)
         return None
 
-    print("📦 Supabase rows:", rows)
+    log.info("Supabase rows: %s", rows)
     if not rows:
         return None
 
@@ -215,7 +247,7 @@ def index():
 
 
 # -------------------------------------------------
-# API /process – wersja JSON
+# API /process – JSON
 # -------------------------------------------------
 @app.route("/api/process", methods=["POST"])
 def api_process():

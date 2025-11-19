@@ -2,25 +2,26 @@ from flask import Flask, request, jsonify, render_template, flash
 import requests
 import os
 import re
-from io import BytesIO
-from PIL import Image, ImageOps, ImageFilter
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
 
 # -------------------------------------------------
-# KONFIGURACJA
+# KONFIGURACJA API
 # -------------------------------------------------
-OCR_API_KEY = os.environ.get("OCR_API_KEY")  # K82864339488957 w Renderze
-SUPABASE_URL = os.environ.get("SUPABASE_URL")  # np. https://ywcojteddktatfxbydqcq.supabase.co
+OCR_API_KEY = os.environ.get("OCR_API_KEY")  # klucz OCR.space
+SUPABASE_URL = os.environ.get("SUPABASE_URL")  # np. https://...supabase.co LUB z /rest/v1
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")  # anon public key
 SUPABASE_TABLE = "Pojazdy"
 
 # -------------------------------------------------
-# REGEX – POLSKIE TABLICE (z Twojego starego kodu)
+# REGEXY POLSKICH TABLIC – z Twojego skryptu Vision API
 # -------------------------------------------------
+
+# klasyczne tablice samochodowe
 classic_pattern = r"\b([A-Z]{2,3}\s?\d[A-Z0-9]{4,5}|[A-Z]{2,3}\s?[1-9][A-Z][0-9]{3}|[A-Z]{2,3}\s?[1-9][A-Z]{2}[0-9]{2})\b"
 
+# krótkie formaty
 short_patterns = [
     r"[A-Z]\s?\d{3}",             # X 123
     r"[A-Z]\s?\d{2}[A-Z]",        # X 12A
@@ -30,115 +31,121 @@ short_patterns = [
     r"[A-Z]\s?[A-Z]{2}[1-9]",     # X AC1
     r"[A-Z]\s?[A-Z][1-9][A-Z]",   # X A1C
 ]
-
-motorcycle_pattern = r"\b([A-Z]{2}\s?\d{4}|[A-Z]{2}\s?\d{3}[A-Z]|[A-Z]{2}\s?\d{2}[A-Z]\d{1}|[A-Z]{2}\s?[1-9][A-Z]{2}\d{2}|[A-Z]{2}\s?[A-Z]\d{3}|[A-Z]{2}\s?[A-Z]{2}[A-Z0-9]{2})\b"
-
-individual_pattern = r"\b([A-Z]\s?\d{3,5}[A-Z]{1,2})\b"
-
 short_pattern = r"\b(" + "|".join(short_patterns) + r")\b"
 
-combined_pattern = r"(" + classic_pattern + "|" + short_pattern + "|" + motorcycle_pattern + "|" + individual_pattern + r")"
-COMBINED_RE = re.compile(combined_pattern)
+# motocykle
+motorcycle_pattern = (
+    r"\b([A-Z]{2}\s?\d{4}|"
+    r"[A-Z]{2}\s?\d{3}[A-Z]|"
+    r"[A-Z]{2}\s?\d{2}[A-Z]\d{1}|"
+    r"[A-Z]{2}\s?[1-9][A-Z]{2}\d{2}|"
+    r"[A-Z]{2}\s?[A-Z]\d{3}|"
+    r"[A-Z]{2}\s?[A-Z]{2}[A-Z0-9]{2})\b"
+)
 
+# indywidualne
+individual_pattern = r"\b([A-Z]\s?\d{3,5}[A-Z]{1,2})\b"
 
-def extract_plate_from_text(text: str) -> str | None:
-    """Wyciąga numer tablicy z pełnego tekstu OCR."""
-    if not text:
-        return None
-
-    upper = text.upper()
-    match = COMBINED_RE.search(upper)
-    if not match:
-        print("REGEX: nie znaleziono tablicy w tekście:", repr(upper))
-        return None
-
-    plate = match.group(0).replace(" ", "")
-    print("REGEX: dopasowana tablica:", plate)
-    return plate
-
+combined_pattern = re.compile(
+    "("
+    + classic_pattern
+    + "|"
+    + short_pattern
+    + "|"
+    + motorcycle_pattern
+    + "|"
+    + individual_pattern
+    + r")"
+)
 
 # -------------------------------------------------
-# OCR – OCR.SPACE + preprocessing (PIL)
+# OCR – OCR.SPACE + WYBÓR TABLICY PO REGEXIE
 # -------------------------------------------------
-def run_ocr(image_bytes: bytes) -> str | None:
+def run_ocr(image_bytes):
+    """
+    1. Wysyła obraz do OCR.space
+    2. Bierze pełny tekst
+    3. Czyści go z syfu
+    4. Szuka wzorca polskiej tablicy (combined_pattern)
+    5. Zwraca sam numer, np. 'SK132XL' albo None
+    """
     if not OCR_API_KEY:
-        print("Brak OCR_API_KEY w zmiennych środowiskowych!")
+        print("Brak OCR_API_KEY w zmiennych Render!")
         return None
 
-    # 1. Preprocessing obrazu (PIL) – to jest tylko „dopieszczanie”
     try:
-        img = Image.open(BytesIO(image_bytes))
-        img = ImageOps.exif_transpose(img)      # poprawny obrót
-        img = img.convert("L")                  # szarości
-        img = ImageOps.autocontrast(img, 5)     # kontrast
-        img = img.filter(ImageFilter.MedianFilter(3))
-        buf = BytesIO()
-        img.save(buf, format="JPEG")
-        processed_bytes = buf.getvalue()
-    except Exception as e:
-        print("PIL: błąd preprocessingu, lecimy na surowych danych:", e)
-        processed_bytes = image_bytes
-
-    # 2. Wywołanie OCR.space
-    try:
-        resp = requests.post(
+        response = requests.post(
             "https://api.ocr.space/parse/image",
-            files={"file": ("tablica.jpg", processed_bytes)},
+            files={"file": ("tablica.jpg", image_bytes)},
             data={
                 "apikey": OCR_API_KEY,
-                "language": "eng",
+                "language": "eng",  # tablice łacińskie
                 "scale": True,
-                "OCREngine": 2
+                "OCREngine": 2,
             },
-            timeout=45,
+            timeout=40,
         )
     except Exception as e:
         print("Błąd połączenia z OCR.space:", e)
         return None
 
     try:
-        data = resp.json()
+        result = response.json()
     except Exception as e:
-        print("OCR JSON error:", e, resp.text[:300])
+        print("Zły JSON OCR:", e)
         return None
 
     try:
-        raw_text = data["ParsedResults"][0]["ParsedText"]
-    except Exception as e:
-        print("Brak ParsedText w odpowiedzi OCR:", e, data)
+        text = result["ParsedResults"][0]["ParsedText"]
+    except Exception:
+        print("ParsedText nie znaleziony:", result)
         return None
 
-    print("RAW OCR TEXT:", repr(raw_text))
+    # ----- CZYSZCZENIE TEKSTU -----
+    text = text.upper().replace("\r", " ").replace("\n", " ")
+    text = re.sub(r"[^A-Z0-9 ]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
 
-    # 3. Wyciąganie tablicy regexem
-    plate = extract_plate_from_text(raw_text)
-    if not plate:
+    print("OCR RAW:", text, flush=True)
+
+    # ----- WYSZUKIWANIE TABLICY -----
+    match = combined_pattern.search(text)
+    if not match:
+        print("Nie znaleziono wzorca tablicy w tekście OCR.", flush=True)
         return None
 
-    plate = plate.upper().strip()
-    print("OCR FINAL PLATE:", plate)
-    return plate
+    plate = match.group(0).replace(" ", "")
+    print("PLATE MATCHED:", plate, flush=True)
+    return plate or None
 
 
 # -------------------------------------------------
-# Zapytanie do Supabase
+# Supabase – pobranie danych pojazdu (POPRAWIONE)
 # -------------------------------------------------
 def lookup_vehicle(plate: str):
+    """
+    Szuka pojazdu w Supabase.
+    Działa niezależnie czy SUPABASE_URL ma już /rest/v1 czy nie.
+    Używa ilike.*TABLICA* żeby złapać np. ewentualne spacje.
+    """
     if not SUPABASE_URL or not SUPABASE_KEY:
-        print("Brak konfiguracji Supabase (URL / KEY)")
+        print("Brak konfiguracji Supabase")
         return None
 
-    # UWAGA: tu *musi* być bez /rest/v1 na końcu w zmiennej,
-    # więc dokładamy /rest/v1 dopiero tutaj:
-    url = f"{SUPABASE_URL.rstrip('/')}/rest/v1/{SUPABASE_TABLE}"
+    base = SUPABASE_URL.rstrip("/")
 
-    # Wszystko w UPPERCASE – w bazie też masz wielkie litery
+    # jeśli ktoś wpisał już /rest/v1 w zmiennej – nie dokładamy drugi raz
+    if "/rest/v1" in base:
+        url = f"{base}/{SUPABASE_TABLE}"
+    else:
+        url = f"{base}/rest/v1/{SUPABASE_TABLE}"
+
     plate_upper = plate.upper().strip()
-    print("SUPABASE: szukam tablicy:", plate_upper)
 
+    # szukamy „zawiera” – *SBE6859G* itp.
     params = {
-        "Numer_rejestracyjny": f"eq.{plate_upper}",
         "select": "*",
+        "Numer_rejestracyjny": f"ilike.*{plate_upper}*",
         "limit": 1,
     }
 
@@ -148,14 +155,17 @@ def lookup_vehicle(plate: str):
         "Accept": "application/json",
     }
 
+    print("SUPABASE URL   :", url, flush=True)
+    print("SUPABASE PARAMS:", params, flush=True)
+
     try:
         resp = requests.get(url, headers=headers, params=params, timeout=20)
     except Exception as e:
-        print("Błąd HTTP do Supabase:", e)
+        print("Błąd Supabase (połączenie):", e, flush=True)
         return None
 
-    print("SUPABASE STATUS:", resp.status_code)
-    print("SUPABASE RAW:", resp.text[:300])
+    print("SUPABASE STATUS:", resp.status_code, flush=True)
+    print("SUPABASE BODY  :", resp.text[:400], flush=True)
 
     if resp.status_code not in (200, 206):
         return None
@@ -163,16 +173,15 @@ def lookup_vehicle(plate: str):
     try:
         rows = resp.json()
     except Exception as e:
-        print("Błąd JSON z Supabase:", e)
+        print("Supabase JSON error:", e, flush=True)
         return None
 
     if not rows:
-        print("SUPABASE: brak wierszy dla", plate_upper)
+        print("SUPABASE: brak wierszy dla", plate_upper, flush=True)
         return None
 
-    row = rows[0]
-    print("SUPABASE: znaleziono rekord:", row)
-    return row
+    print("SUPABASE: znaleziono rekord:", rows[0], flush=True)
+    return rows[0]
 
 
 # -------------------------------------------------
@@ -195,6 +204,7 @@ def index():
             return render_template("index.html")
 
         plate = run_ocr(image_bytes)
+
         if not plate:
             flash("Nie udało się odczytać numeru rejestracyjnego z obrazu.", "error")
             return render_template("index.html")
@@ -208,7 +218,7 @@ def index():
     return render_template(
         "index.html",
         registration_number=registration_number,
-        vehicle_data=vehicle_data
+        vehicle_data=vehicle_data,
     )
 
 

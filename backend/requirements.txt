@@ -1,4 +1,5 @@
 flask
 requests
-paddlepaddle==2.6.1
-paddleocr==2.7.0.3
+paddleocr==2.6.1.3
+paddlepaddle==2.5.2
+

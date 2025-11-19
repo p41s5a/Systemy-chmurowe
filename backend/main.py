@@ -1,6 +1,7 @@
 from flask import Flask, request, jsonify, render_template, flash
-import requests
+from paddleocr import PaddleOCR
 import os
+import requests
 
 # -------------------------------------------------
 # Konfiguracja aplikacji Flask
@@ -9,78 +10,62 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev_secret_key")
 
 # -------------------------------------------------
-# Konfiguracja usług zewnętrznych (Supabase + HF)
+# Inicjalizacja PaddleOCR (model ładuje się 1 raz)
+# -------------------------------------------------
+ocr_model = PaddleOCR(
+    use_angle_cls=True,
+    lang='en'     # angielski model działa bardzo dobrze na tablicach PL/EU
+)
+
+# -------------------------------------------------
+# Supabase – konfiguracja
 # -------------------------------------------------
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 SUPABASE_TABLE = "Pojazdy"
 
-# 🔥 MODEL KTÓRY DZIAŁA
-HUGGINGFACE_OCR_URL = "https://router.huggingface.co/hf-inference/models/microsoft/trocr-small-printed"
-HUGGINGFACE_TOKEN = os.environ.get("HUGGINGFACE_TOKEN")
-
-
 # -------------------------------------------------
-# Funkcja: OCR z HuggingFace
+# Funkcja OCR – PaddleOCR lokalnie
 # -------------------------------------------------
-def run_ocr(image_bytes: bytes) -> str | None:
-    """Wysyła obraz do modelu OCR na HuggingFace i zwraca odczytany tekst (numer rejestracyjny)."""
-    if not HUGGINGFACE_TOKEN:
-        print("Brak HUGGINGFACE_TOKEN w zmiennych środowiskowych")
-        return None
+def run_ocr(image_bytes):
 
-    headers = {
-        "Authorization": f"Bearer {HUGGINGFACE_TOKEN}",
-        "Content-Type": "image/png",  # ok dla jpg/png, HF i tak łapie bajty
-    }
+    # zapisujemy obraz tymczasowo
+    temp_path = "temp_upload.jpg"
+    with open(temp_path, "wb") as f:
+        f.write(image_bytes)
 
     try:
-        resp = requests.post(
-            HUGGINGFACE_OCR_URL,
-            headers=headers,
-            data=image_bytes,
-            timeout=60,
-        )
-        print("HF status:", resp.status_code)
+        result = ocr_model.ocr(temp_path, cls=True)
     except Exception as e:
-        print("Błąd połączenia z HuggingFace:", e)
+        print("❌ PaddleOCR error:", e)
         return None
 
-    if resp.status_code != 200:
-        # Tymczasowo logujemy, żeby zobaczyć co HF odsyła
-        print("HF error body:", resp.text[:500])
+    if not result or not result[0]:
+        print("❌ PaddleOCR no result")
         return None
 
+    # wynik jest typu:
+    # [[ [bbox], [text, confidence] ]]
     try:
-        data = resp.json()
-        print("HF JSON:", data)  # też tylko na czas debugowania
-    except Exception as e:
-        print("Niepoprawny JSON z HF:", e, "BODY:", resp.text[:200])
+        text = result[0][1][0]
+    except:
         return None
-
-    # Format odpowiedzi dla TroCR: [{"generated_text": "..."}]
-    text = None
-    if isinstance(data, list) and data:
-        item = data[0]
-        if isinstance(item, dict):
-            text = item.get("generated_text")
-    elif isinstance(data, dict):
-        text = data.get("generated_text")
 
     if not text:
         return None
 
-    text = text.strip().replace(" ", "")
-    return text or None
-
+    # usuwamy spacje, nowe linie, itp.
+    text = text.replace(" ", "").strip()
+    return text
 
 
 # -------------------------------------------------
-# Funkcja: Zapytanie do Supabase
+# Zapytanie do Supabase
 # -------------------------------------------------
 def lookup_vehicle(plate: str):
+
     if not SUPABASE_URL or not SUPABASE_KEY:
-        print("❌ Brak SUPABASE_URL lub SUPABASE_KEY")
+        print("❌ Brak kluczy Supabase")
         return None
 
     url = f"{SUPABASE_URL}/rest/v1/{SUPABASE_TABLE}"
@@ -95,21 +80,16 @@ def lookup_vehicle(plate: str):
     }
 
     try:
-        resp = requests.get(url, headers=headers, params=params, timeout=30)
+        resp = requests.get(url, headers=headers, params=params)
     except Exception as e:
-        print("❌ Błąd połączenia z Supabase:", e)
+        print("❌ Błąd zapytania Supabase:", e)
         return None
 
     if resp.status_code not in (200, 206):
-        print("❌ Supabase error:", resp.status_code, resp.text)
+        print("❌ Supabase HTTP error:", resp.status_code, resp.text[:200])
         return None
 
-    try:
-        rows = resp.json()
-    except:
-        print("❌ Supabase JSON parse error:", resp.text)
-        return None
-
+    rows = resp.json()
     if not rows:
         return None
 
@@ -117,45 +97,41 @@ def lookup_vehicle(plate: str):
 
 
 # -------------------------------------------------
-# Strona główna (HTML)
+# Widok główny – formularz HTML
 # -------------------------------------------------
 @app.route("/", methods=["GET", "POST"])
 def index():
+
     registration_number = None
     vehicle_data = None
 
     if request.method == "POST":
+
         if "file" not in request.files:
             flash("Nie przesłano pliku.", "error")
             return render_template("index.html")
 
         file = request.files["file"]
+        img_bytes = file.read()
 
-        if not file.filename:
-            flash("Nie wybrano pliku.", "error")
-            return render_template("index.html")
-
-        image_bytes = file.read()
-
-        if not image_bytes:
+        if not img_bytes:
             flash("Plik jest pusty.", "error")
             return render_template("index.html")
 
-        # OCR
-        plate = run_ocr(image_bytes)
+        # OCR – PaddleOCR
+        plate = run_ocr(img_bytes)
 
         if not plate:
-            flash("❌ Nie udało się odczytać numeru rejestracyjnego.", "error")
+            flash("Nie udało się odczytać numeru rejestracyjnego.", "error")
             return render_template("index.html")
 
-        # Supabase lookup
-        data = lookup_vehicle(plate)
-
         registration_number = plate
-        vehicle_data = data
 
-        if not data:
-            flash(f"Brak danych pojazdu {plate}.", "warning")
+        # zapytanie do Supabase
+        vehicle_data = lookup_vehicle(plate)
+
+        if not vehicle_data:
+            flash(f"Nie znaleziono danych pojazdu o numerze {plate}.", "warning")
 
     return render_template(
         "index.html",
@@ -165,16 +141,32 @@ def index():
 
 
 # -------------------------------------------------
-# API - test
+# API JSON – opcjonalne
 # -------------------------------------------------
 @app.route("/api/health")
 def health():
     return jsonify({"status": "ok"})
 
 
+@app.route("/api/process", methods=["POST"])
+def api_process():
+    if "file" not in request.files:
+        return jsonify({"error": "no_file"}), 400
+
+    img_bytes = request.files["file"].read()
+
+    plate = run_ocr(img_bytes)
+    if not plate:
+        return jsonify({"error": "ocr_failed"}), 500
+
+    data = lookup_vehicle(plate)
+    return jsonify({"plate": plate, "vehicle": data})
+
+
 # -------------------------------------------------
-# Start lokalny
+# Uruchomienie lokalne
 # -------------------------------------------------
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
+

@@ -13,9 +13,9 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
 DATABASE_URL = os.environ.get("DATABASE_URL")
 OCR_API_KEY = os.environ.get("OCR_API_KEY")
 
-print("=== DEBUG DATABASE_URL ===")
+print("=== DEBUG: DATABASE_URL loaded ===")
 print(DATABASE_URL)
-print("==========================")
+print("====================================")
 
 # ==========================
 # Regex do tablic
@@ -23,23 +23,27 @@ print("==========================")
 def extract_polish_plate(full_text: str) -> str | None:
     if not full_text:
         return None
-
     full_text = full_text.upper()
 
-    pattern = r"\b([A-Z]{2,3}\s?[A-Z0-9]{4,5})\b"
-    match = re.search(pattern, full_text)
+    classic_pattern = (
+        r"\b("
+        r"[A-Z]{2,3}\s?\d[A-Z0-9]{4,5}"
+        r"|[A-Z]{2,3}\s?[1-9][A-Z][0-9]{3}"
+        r"|[A-Z]{2,3}\s?[1-9][A-Z]{2}[0-9]{2}"
+        r")\b"
+    )
+
+    match = re.search(classic_pattern, full_text)
     if match:
-        return match.group(1).replace(" ", "")
-
+        return match.group(0).replace(" ", "")
     return None
-
 
 # ==========================
 # OCR.SPACE
 # ==========================
 def run_ocr(image_bytes: bytes) -> str | None:
     if not OCR_API_KEY:
-        print("Brak OCR_API_KEY!")
+        print("OCR KEY missing!")
         return None
 
     try:
@@ -54,52 +58,49 @@ def run_ocr(image_bytes: bytes) -> str | None:
             },
             timeout=40,
         )
+
         result = resp.json()
         raw = result["ParsedResults"][0]["ParsedText"]
         plate = extract_polish_plate(raw)
-        print("OCR extracted:", plate)
+        print("OCR extracted plate:", plate)
         return plate
 
     except Exception as e:
-        print("OCR error:", e)
+        print("OCR ERROR:", e)
         return None
 
-
 # ==========================
-# ZAPYTANIE DO NEONDB
+# POŁĄCZENIE Z NEONDB
 # ==========================
 def lookup_vehicle(plate: str):
     if not DATABASE_URL:
-        print("Brak DATABASE_URL !!!")
+        print("Brak DATABASE_URL")
         return None
 
     try:
-        with psycopg.connect(
-            DATABASE_URL,
-            autocommit=True,  # Neon wymaga
-            sslmode="require"  # Neon wymaga SSL
-        ) as conn:
+        print("Connecting to DB...")
+        with psycopg.connect(DATABASE_URL, sslmode="require") as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT * FROM pojazdy
+                print("Connected. Running query...")
+
+                cur.execute("""
+                    SELECT *
+                    FROM pojazdy
                     WHERE REPLACE(UPPER(numer_rejestracyjny), ' ', '') = %s
-                    """,
-                    (plate,),
-                )
+                """, (plate,))
 
                 row = cur.fetchone()
+                print("DB returned:", row)
+
                 if not row:
-                    print("Brak rekordu w DB dla:", plate)
                     return None
 
                 columns = [desc[0] for desc in cur.description]
                 return dict(zip(columns, row))
 
     except Exception as e:
-        print("DB error:", e)
+        print("DB ERROR:", str(e))
         return None
-
 
 # ==========================
 # STRONA GŁÓWNA
@@ -112,7 +113,7 @@ def index():
     if request.method == "POST":
         file = request.files.get("file")
         if not file:
-            flash("Brak pliku.", "error")
+            flash("Nie wybrano pliku.", "error")
             return render_template("index.html")
 
         plate = run_ocr(file.read())
@@ -133,7 +134,6 @@ def index():
         vehicle_data=vehicle_data
     )
 
-
 # ==========================
 # API
 # ==========================
@@ -141,6 +141,8 @@ def index():
 def health():
     return jsonify({"status": "ok"})
 
-
+# ==========================
+# RUN
+# ==========================
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))

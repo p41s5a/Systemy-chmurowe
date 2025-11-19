@@ -1,6 +1,7 @@
 from flask import Flask, request, jsonify, render_template, flash
 import requests
 import os
+import re
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
@@ -8,15 +9,62 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "secret123")
 # -------------------------------------------------
 # KONFIGURACJA API
 # -------------------------------------------------
-OCR_API_KEY = os.environ.get("OCR_API_KEY")  # <-- tutaj Render ma Twój key K82864339488957
-
+OCR_API_KEY = os.environ.get("OCR_API_KEY")  # Twój key: K82864339488957
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
 SUPABASE_TABLE = "Pojazdy"
 
 
 # -------------------------------------------------
-# OCR – OCR.SPACE (działa na każdych zdjęciach)
+#  🔥 Funkcja WYCIĄGAJĄCA PRAWDZIWY NUMER TABLICY
+# -------------------------------------------------
+def parse_plate(text):
+    if not text:
+        return None
+
+    text = text.upper()
+    text = text.replace("\n", " ").replace(" ", "")
+
+    # --- REGEXY ZE STAREGO GOOGLE VISION API ---
+    classic_pattern = r"\b([A-Z]{2,3}\d[A-Z0-9]{4,5}|[A-Z]{2,3}[1-9][A-Z][0-9]{3}|[A-Z]{2,3}[1-9][A-Z]{2}[0-9]{2})\b"
+
+    short_patterns = [
+        r"[A-Z]\d{3}",
+        r"[A-Z]\d{2}[A-Z]",
+        r"[A-Z][1-9][A-Z][1-9]",
+        r"[A-Z][A-Z]\d{2}",
+        r"[A-Z][1-9][A-Z]{2}",
+        r"[A-Z][A-Z]{2}[1-9]",
+        r"[A-Z][A-Z][1-9][A-Z]",
+    ]
+
+    motorcycle_pattern = r"\b([A-Z]{2}\d{4}|[A-Z]{2}\d{3}[A-Z]|[A-Z]{2}\d{2}[A-Z]\d|[A-Z]{2}[1-9][A-Z]{2}\d{2}|[A-Z]{2}[A-Z]\d{3}|[A-Z]{2}[A-Z]{2}[A-Z0-9]{2})\b"
+
+    individual_pattern = r"\b([A-Z]\d{3,5}[A-Z]{1,2})\b"
+
+    combined = (
+        classic_pattern + "|" +
+        "|".join(short_patterns) + "|" +
+        motorcycle_pattern + "|" +
+        individual_pattern
+    )
+
+    match = re.search(combined, text)
+
+    if match:
+        return match.group(0)
+
+    # fallback: zostaw tylko A-Z0-9
+    cleaned = re.sub(r"[^A-Z0-9]", "", text)
+
+    if 4 <= len(cleaned) <= 8:
+        return cleaned
+
+    return None
+
+
+# -------------------------------------------------
+# OCR – OCR.SPACE
 # -------------------------------------------------
 def run_ocr(image_bytes):
     if not OCR_API_KEY:
@@ -29,7 +77,7 @@ def run_ocr(image_bytes):
             files={"file": ("tablica.jpg", image_bytes)},
             data={
                 "apikey": OCR_API_KEY,
-                "language": "eng",   # tablice są łacińskie
+                "language": "eng",
                 "scale": True,
                 "OCREngine": 2
             },
@@ -41,18 +89,14 @@ def run_ocr(image_bytes):
 
     try:
         result = response.json()
+        raw = result["ParsedResults"][0]["ParsedText"]
     except:
-        print("Zły JSON OCR")
+        print("Błąd JSON OCR:", result)
         return None
 
-    try:
-        text = result["ParsedResults"][0]["ParsedText"]
-    except:
-        print("ParsedText nie znaleziony:", result)
-        return None
-
-    clean = text.replace(" ", "").replace("\n", "").strip().upper()
-    return clean or None
+    # 🔥 tutaj zaczyna działać inteligentny parser tablic
+    plate = parse_plate(raw)
+    return plate
 
 
 # -------------------------------------------------
@@ -78,13 +122,9 @@ def lookup_vehicle(plate):
 
     try:
         resp = requests.get(url, headers=headers, params=params, timeout=20)
+        rows = resp.json()
     except Exception as e:
         print("Błąd Supabase:", e)
-        return None
-
-    try:
-        rows = resp.json()
-    except:
         return None
 
     if not rows:
@@ -103,14 +143,12 @@ def index():
 
     if request.method == "POST":
         file = request.files.get("file")
+
         if not file:
             flash("Nie wybrano pliku.", "error")
             return render_template("index.html")
 
         image_bytes = file.read()
-        if not image_bytes:
-            flash("Plik jest pusty.", "error")
-            return render_template("index.html")
 
         plate = run_ocr(image_bytes)
 
@@ -118,19 +156,15 @@ def index():
             flash("Nie udało się odczytać numeru rejestracyjnego.", "error")
             return render_template("index.html")
 
-        data = lookup_vehicle(plate)
-
         registration_number = plate
-        vehicle_data = data
+        vehicle_data = lookup_vehicle(plate)
 
-        if not data:
+        if not vehicle_data:
             flash(f"Brak danych dla pojazdu {plate}.", "warning")
 
-    return render_template(
-        "index.html",
-        registration_number=registration_number,
-        vehicle_data=vehicle_data
-    )
+    return render_template("index.html",
+                           registration_number=registration_number,
+                           vehicle_data=vehicle_data)
 
 
 # -------------------------------------------------
@@ -142,11 +176,7 @@ def api_process():
     if not file:
         return jsonify({"error": "no_file"}), 400
 
-    image_bytes = file.read()
-    if not image_bytes:
-        return jsonify({"error": "empty_file"}), 400
-
-    plate = run_ocr(image_bytes)
+    plate = run_ocr(file.read())
     if not plate:
         return jsonify({"error": "ocr_failed"}), 500
 
@@ -168,3 +198,4 @@ def health():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     app.run(host="0.0.0.0", port=port)
+

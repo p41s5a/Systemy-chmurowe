@@ -47,7 +47,7 @@ def run_ocr(image_bytes: bytes) -> str | None:
     if resp.status_code != 200:
         print("Błąd HF:", resp.status_code, resp.text[:200])
         return None
-
+print("HF RAW RESPONSE:", resp.text)
     try:
         data = resp.json()
     except Exception as e:
